@@ -1,0 +1,68 @@
+---
+# ===========================================================================
+# java-api.yml — installs and runs the Java API on the java_servers group.
+#   1. Installs a JDK via dnf.
+#   2. Copies the single-file Java source and compiles it.
+#   3. Installs a systemd service and starts it.
+# ===========================================================================
+- name: Deploy Java API
+  hosts: java_servers
+  become: true
+  tasks:
+
+    - name: Install Java (OpenJDK 17 headless)
+      ansible.builtin.dnf:
+        name: java-17-openjdk-devel
+        state: present
+
+    - name: Create app directory
+      ansible.builtin.file:
+        path: /opt/java-api
+        state: directory
+        mode: "0755"
+
+    - name: Copy Java source
+      ansible.builtin.copy:
+        src: files/JavaApi.java
+        dest: /opt/java-api/JavaApi.java
+        mode: "0644"
+      register: java_src
+
+    - name: Compile Java source
+      ansible.builtin.command:
+        cmd: javac JavaApi.java
+        chdir: /opt/java-api
+      when: java_src.changed
+
+    - name: Install systemd service
+      ansible.builtin.template:
+        src: templates/java-api.service.j2
+        dest: /etc/systemd/system/java-api.service
+        mode: "0644"
+      register: java_unit
+
+    # NOTE: systemd is not PID 1 in a basic container. We start the app as a
+    # background process here so the demo works even without a full init.
+    # If you run these on real VMs with systemd, the service block below
+    # takes over instead.
+    - name: Start Java API (container-friendly background launch)
+      ansible.builtin.shell: |
+        pkill -f 'java -cp /opt/java-api' || true
+        JAVA_API_PORT={{ java_api_port }} nohup java -cp /opt/java-api JavaApi \
+          > /var/log/java-api.log 2>&1 &
+      args:
+        executable: /bin/bash
+      changed_when: true
+
+    - name: Wait for the Java API to answer
+      ansible.builtin.uri:
+        url: "http://localhost:{{ java_api_port }}/api/java/health"
+        status_code: 200
+      register: java_health
+      retries: 10
+      delay: 2
+      until: java_health.status == 200
+
+    - name: Report Java API health
+      ansible.builtin.debug:
+        msg: "Java API is UP on port {{ java_api_port }}"

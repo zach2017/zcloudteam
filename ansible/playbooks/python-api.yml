@@ -1,0 +1,66 @@
+---
+# ===========================================================================
+# python-api.yml — installs and runs the Flask API on python_servers.
+#   1. Installs python3/pip via dnf.
+#   2. pip-installs flask + flask-cors.
+#   3. Copies app.py and runs it.
+# ===========================================================================
+- name: Deploy Python API
+  hosts: python_servers
+  become: true
+  tasks:
+
+    - name: Install Python and pip
+      ansible.builtin.dnf:
+        name:
+          - python3
+          - python3-pip
+        state: present
+
+    - name: Install Flask and Flask-CORS
+      ansible.builtin.pip:
+        name:
+          - flask
+          - flask-cors
+        executable: pip3
+
+    - name: Create app directory
+      ansible.builtin.file:
+        path: /opt/python-api
+        state: directory
+        mode: "0755"
+
+    - name: Copy Flask app
+      ansible.builtin.copy:
+        src: files/app.py
+        dest: /opt/python-api/app.py
+        mode: "0644"
+
+    - name: Install systemd service
+      ansible.builtin.template:
+        src: templates/python-api.service.j2
+        dest: /etc/systemd/system/python-api.service
+        mode: "0644"
+
+    # Container-friendly background launch (see note in java-api.yml).
+    - name: Start Python API
+      ansible.builtin.shell: |
+        pkill -f '/opt/python-api/app.py' || true
+        PYTHON_API_PORT={{ python_api_port }} nohup python3 /opt/python-api/app.py \
+          > /var/log/python-api.log 2>&1 &
+      args:
+        executable: /bin/bash
+      changed_when: true
+
+    - name: Wait for the Python API to answer
+      ansible.builtin.uri:
+        url: "http://localhost:{{ python_api_port }}/api/python/health"
+        status_code: 200
+      register: py_health
+      retries: 10
+      delay: 2
+      until: py_health.status == 200
+
+    - name: Report Python API health
+      ansible.builtin.debug:
+        msg: "Python API is UP on port {{ python_api_port }}"

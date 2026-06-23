@@ -1,0 +1,43 @@
+---
+# ===========================================================================
+# common.yml — runs on EVERY managed node.
+#   1. Updates all packages using dnf (RHEL-family package manager).
+#   2. Drops the two test files to prove file delivery works.
+# ===========================================================================
+- name: Common setup for all nodes
+  hosts: all
+  become: true
+  tasks:
+
+    - name: Update all packages with dnf
+      ansible.builtin.dnf:
+        name: "*"
+        state: latest
+        update_cache: true
+
+    - name: Ensure the test directory exists
+      ansible.builtin.file:
+        path: /opt/ansible-test
+        state: directory
+        mode: "0755"
+
+    - name: Copy test marker file
+      ansible.builtin.copy:
+        src: files/test-marker.txt
+        dest: /opt/ansible-test/test-marker.txt
+        mode: "0644"
+
+    - name: Copy sample settings file
+      ansible.builtin.copy:
+        src: files/app-settings.conf
+        dest: /opt/ansible-test/app-settings.conf
+        mode: "0644"
+
+    - name: Show that the files landed
+      ansible.builtin.command: ls -l /opt/ansible-test
+      register: ls_out
+      changed_when: false
+
+    - name: Print directory listing
+      ansible.builtin.debug:
+        var: ls_out.stdout_lines

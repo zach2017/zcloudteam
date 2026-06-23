@@ -1,0 +1,21 @@
+---
+# ===========================================================================
+# site.yml — the master playbook. Runs everything end to end:
+#   1. common   : dnf update + test files on all nodes
+#   2. java-api : build & run Java API on node1
+#   3. python-api: install & run Flask API on node2
+#   4. web      : nginx + dashboard on node3
+#
+# Run with:  ansible-playbook playbooks/site.yml
+# ===========================================================================
+- name: Common base configuration
+  ansible.builtin.import_playbook: common.yml
+
+- name: Java API
+  ansible.builtin.import_playbook: java-api.yml
+
+- name: Python API
+  ansible.builtin.import_playbook: python-api.yml
+
+- name: Web frontend
+  ansible.builtin.import_playbook: web.yml

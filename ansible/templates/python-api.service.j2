@@ -1,0 +1,14 @@
+[Unit]
+Description=Demo Python API
+After=network.target
+
+[Service]
+Type=simple
+Environment=PYTHON_API_PORT={{ python_api_port }}
+ExecStart=/usr/bin/python3 /opt/python-api/app.py
+Restart=always
+RestartSec=3
+User=root
+
+[Install]
+WantedBy=multi-user.target

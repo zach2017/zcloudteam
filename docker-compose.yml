@@ -1,0 +1,77 @@
+version: "3.8"
+
+# ===========================================================================
+# DevOps demo stack
+#
+#   control  -> Ansible control host (runs the playbooks)
+#   node1    -> Java API server      (host port 8081 -> container 8080)
+#   node2    -> Python API server    (host port 8082 -> container 5000)
+#   node3    -> Web/HTML frontend     (host port 8080 -> container 80)
+#
+# All four containers share a user-defined bridge network so they can reach
+# each other by name (node1, node2, node3, control).
+# ===========================================================================
+
+networks:
+  devops_net:
+    driver: bridge
+
+services:
+  control:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.control
+    container_name: control
+    hostname: control
+    networks:
+      - devops_net
+    volumes:
+      # Mount the whole ansible project so you can edit playbooks on the host
+      # and run them immediately inside the container.
+      - ./ansible:/ansible
+      # Mount the private key read-only so Ansible can authenticate.
+      - ./ssh_keys/ansible_key:/ansible/ansible_key:ro
+    # SSH config dir lives in the project; nothing else needed.
+    depends_on:
+      - node1
+      - node2
+      - node3
+
+  node1:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.node
+    container_name: node1
+    hostname: node1
+    networks:
+      - devops_net
+    ports:
+      # Java API exposed on the host at http://localhost:8081
+      - "8081:8080"
+      - "2221:22"
+
+  node2:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.node
+    container_name: node2
+    hostname: node2
+    networks:
+      - devops_net
+    ports:
+      # Python API exposed on the host at http://localhost:8082
+      - "8082:5000"
+      - "2222:22"
+
+  node3:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.node
+    container_name: node3
+    hostname: node3
+    networks:
+      - devops_net
+    ports:
+      # HTML frontend exposed on the host at http://localhost:8080
+      - "8080:80"
+      - "2223:22"

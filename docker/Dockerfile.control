@@ -1,0 +1,19 @@
+FROM rockylinux:9
+
+# ---------------------------------------------------------------------------
+# Control host: this is where Ansible runs and from which the playbooks are
+# executed against the three managed nodes.
+# ---------------------------------------------------------------------------
+
+RUN dnf -y update && \
+    dnf -y install ansible-core openssh-clients python3 python3-pip sshpass which && \
+    dnf clean all
+
+# Install useful collections for the playbooks.
+RUN ansible-galaxy collection install ansible.posix community.general >/dev/null 2>&1 || true
+
+# Working directory where the mounted ansible project will live.
+WORKDIR /ansible
+
+# Keep the container running so you can exec into it to run playbooks.
+CMD ["sleep", "infinity"]

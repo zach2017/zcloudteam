@@ -1,0 +1,45 @@
+FROM rockylinux:9
+
+# ---------------------------------------------------------------------------
+# Rocky Linux 9 is a RHEL-compatible distribution and uses `dnf` as its
+# package manager. This image is the base for all three managed nodes that
+# Ansible will configure.
+# ---------------------------------------------------------------------------
+
+# Update the system and install the packages every node needs:
+#   - openssh-server : so Ansible can connect over SSH
+#   - sudo           : so the ansible user can escalate privileges
+#   - python3        : required by Ansible modules on the managed node
+#   - passwd         : utilities for user management
+RUN dnf -y update && \
+    dnf -y install openssh-server sudo python3 passwd procps-ng && \
+    dnf clean all
+
+# Create the host SSH keys the daemon needs to start.
+RUN ssh-keygen -A
+
+# ---------------------------------------------------------------------------
+# Create an 'ansible' user with passwordless sudo. Ansible will log in as
+# this user using the SSH key we mount into the container.
+# ---------------------------------------------------------------------------
+RUN useradd -m -s /bin/bash ansible && \
+    echo "ansible ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/ansible && \
+    chmod 0440 /etc/sudoers.d/ansible && \
+    mkdir -p /home/ansible/.ssh && \
+    chmod 700 /home/ansible/.ssh && \
+    chown -R ansible:ansible /home/ansible/.ssh
+
+# Copy the Ansible public key into authorized_keys so key-based auth works.
+COPY ssh_keys/ansible_key.pub /home/ansible/.ssh/authorized_keys
+RUN chmod 600 /home/ansible/.ssh/authorized_keys && \
+    chown ansible:ansible /home/ansible/.ssh/authorized_keys
+
+# Harden SSH a little: disable password auth, root login stays off.
+RUN sed -i 's/#\?PasswordAuthentication.*/PasswordAuthentication no/' /etc/ssh/sshd_config && \
+    sed -i 's/#\?PermitRootLogin.*/PermitRootLogin no/' /etc/ssh/sshd_config && \
+    sed -i 's/#\?PubkeyAuthentication.*/PubkeyAuthentication yes/' /etc/ssh/sshd_config
+
+EXPOSE 22
+
+# Run sshd in the foreground so the container stays alive.
+CMD ["/usr/sbin/sshd", "-D", "-e"]

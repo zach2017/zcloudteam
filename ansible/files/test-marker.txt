@@ -1,0 +1,3 @@
+This file was placed by Ansible to verify file delivery works.
+If you can read this on a managed node, the playbook ran successfully.
+Managed by: Ansible control host

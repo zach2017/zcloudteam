@@ -1,0 +1,14 @@
+[Unit]
+Description=Demo Java API
+After=network.target
+
+[Service]
+Type=simple
+Environment=JAVA_API_PORT={{ java_api_port }}
+ExecStart=/usr/bin/java -cp /opt/java-api JavaApi
+Restart=always
+RestartSec=3
+User=root
+
+[Install]
+WantedBy=multi-user.target

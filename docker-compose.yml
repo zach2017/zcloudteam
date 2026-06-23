@@ -26,11 +26,13 @@ services:
     networks:
       - devops_net
     volumes:
-      # Mount the whole ansible project so you can edit playbooks on the host
-      # and run them immediately inside the container.
-      - ./ansible:/ansible
-      # Mount the private key read-only so Ansible can authenticate.
-      - ./ssh_keys/ansible_key:/ansible/ansible_key:ro
+      # Mount the ansible project AND ssh_keys so the directory layout inside
+      # the container mirrors the host. This lets the same relative key path
+      # ({{ playbook_dir }}/../../ssh_keys/ansible_key) resolve in BOTH the
+      # host workflow and the control-container workflow.
+      - ./ansible:/project/ansible
+      - ./ssh_keys:/project/ssh_keys:ro
+    working_dir: /project/ansible
     # SSH config dir lives in the project; nothing else needed.
     depends_on:
       - node1

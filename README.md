@@ -1,16 +1,18 @@
 # DevOps Demo Stack — Docker Compose + Ansible + Microservices
 
-A self-contained demo that provisions **three RHEL-like servers** (Rocky Linux 9, using `dnf`) plus an **Ansible control host**, all via Docker Compose. Ansible then:
+A self-contained demo that provisions **three RHEL-like servers** (Rocky Linux 10, using `dnf`) plus an **Ansible control host**, all via Docker Compose. Ansible then:
 
 1. Updates every node with `dnf`.
 2. Drops a couple of test files to prove file delivery.
-3. Installs a **Java API** on `node1`.
+3. Installs a **Java API** (OpenJDK 21) on `node1`.
 4. Installs a **Python (Flask) API** on `node2`.
 5. Serves a **Tailwind-styled HTML dashboard** on `node3` that calls both APIs and shows the results.
 
+> This guide covers **macOS only** (Apple Silicon and Intel).
+
 ```
                  ┌──────────────┐
-                 │   control    │  Ansible runs here
+                 │   control    │  Ansible runs here (or run it from your Mac)
                  └──────┬───────┘
         ssh (key-based) │
         ┌───────────────┼────────────────┐
@@ -29,15 +31,18 @@ A self-contained demo that provisions **three RHEL-like servers** (Rocky Linux 9
 devops-stack/
 ├── docker-compose.yml
 ├── docker/
-│   ├── Dockerfile.control        # Ansible control host
-│   └── Dockerfile.node           # Rocky Linux managed node (sshd)
+│   ├── Dockerfile.control        # Ansible control host (latest ansible-core)
+│   └── Dockerfile.node           # Rocky Linux 10 managed node (sshd)
 ├── ssh_keys/
-│   ├── ansible_key               # private key (mounted into control)
+│   ├── ansible_key               # private key
 │   └── ansible_key.pub           # baked into each node's authorized_keys
 └── ansible/
     ├── ansible.cfg
-    ├── inventory/hosts.yml
-    ├── files/                    # test files + app source
+    ├── inventory/
+    │   ├── from_control.yml      # used when running INSIDE the control container
+    │   ├── from_host.yml         # used when running from your Mac
+    │   └── group_vars/all.yml    # app config shared by every host
+    ├── files/                    # test files + app source + nginx.conf
     ├── templates/                # systemd units + Jinja2 HTML
     └── playbooks/
         ├── site.yml              # master playbook (runs all)
@@ -49,73 +54,12 @@ devops-stack/
 
 ---
 
-## Prerequisites
+## Prerequisites (macOS)
 
-You need **Docker** and **Docker Compose v2**. Setup differs by OS — see the matching section below.
+You need **Docker Desktop**. If you want to run Ansible *directly from your Mac* (the second workflow below), you also need **Ansible** on the host.
 
-> The SSH keypair in `ssh_keys/` is already generated and wired up. If you'd rather generate your own, see [Regenerating the SSH keys](#regenerating-the-ssh-keys).
-
----
-
-## Setup on Windows
-
-You have two solid options. **WSL 2 is recommended** because the playbooks and host paths behave exactly like Linux.
-
-### Option A — Docker Desktop + WSL 2 (recommended)
-
-1. **Install WSL 2** (PowerShell as Administrator):
-   ```powershell
-   wsl --install
-   ```
-   Reboot when prompted. This installs Ubuntu by default.
-
-2. **Install Docker Desktop for Windows**
-   Download from <https://www.docker.com/products/docker-desktop/>, run the installer, and in **Settings → General** make sure *"Use the WSL 2 based engine"* is checked. Under **Settings → Resources → WSL Integration**, enable your Ubuntu distro.
-
-3. **Clone/copy the project _inside_ the WSL filesystem**, not on the Windows C: drive. Open the Ubuntu terminal:
-   ```bash
-   cd ~
-   # copy the devops-stack folder here, e.g. via:
-   #   cp -r /mnt/c/Users/<you>/Downloads/devops-stack .
-   cd devops-stack
-   ```
-   > Keeping files in `~` (the Linux ext4 filesystem) avoids permission and line-ending problems. Avoid running from `/mnt/c/...`.
-
-4. **Fix the private key permissions** (Windows clones often reset these):
-   ```bash
-   chmod 600 ssh_keys/ansible_key
-   ```
-
-5. Continue at [Running the stack](#running-the-stack).
-
-### Option B — Docker Desktop with Git Bash / PowerShell (no WSL)
-
-1. Install Docker Desktop (same link as above). On the Hyper-V backend it still works.
-2. Use **Git Bash** (ships with Git for Windows) rather than `cmd.exe`, so the `chmod` and path syntax in this guide work.
-3. **Line endings:** make sure the repo keeps LF endings. If you used Git, run once:
-   ```bash
-   git config --global core.autocrlf input
-   ```
-   If files were saved with CRLF, the shell scripts inside the containers can fail. Convert with:
-   ```bash
-   sed -i 's/\r$//' docker/*.* ansible/files/*.* ansible/templates/*.*
-   ```
-4. Set key permissions in Git Bash:
-   ```bash
-   chmod 600 ssh_keys/ansible_key
-   ```
-5. Continue at [Running the stack](#running-the-stack).
-
-> **Windows firewall:** the first time you `docker compose up`, Windows may prompt to allow Docker through the firewall — accept it so the published ports (8080–8082) are reachable from your browser.
-
----
-
-## Setup on macOS
-
-Works on both Apple Silicon (M1/M2/M3/M4) and Intel Macs.
-
-1. **Install Docker Desktop for Mac**
-   Download the correct chip build from <https://www.docker.com/products/docker-desktop/> (Apple Silicon vs Intel), open the `.dmg`, and drag Docker to Applications. Launch it once and let it finish starting (whale icon in the menu bar).
+1. **Install Docker Desktop for Mac.**
+   Download the build matching your chip from <https://www.docker.com/products/docker-desktop/> (Apple Silicon vs Intel), open the `.dmg`, drag Docker to Applications, then launch it once and wait for the whale icon in the menu bar to settle.
 
    *Homebrew alternative:*
    ```bash
@@ -123,92 +67,86 @@ Works on both Apple Silicon (M1/M2/M3/M4) and Intel Macs.
    open -a Docker
    ```
 
-2. **Apple Silicon note (important):** the base image is `rockylinux:9`, an `x86_64`/`arm64` multi-arch image, so it runs natively on M-series. If you ever swap in an image that is `amd64`-only, force emulation by adding this under each service in `docker-compose.yml`:
-   ```yaml
-       platform: linux/amd64
-   ```
-   The provided images do **not** need this.
-
-3. **Get the project and set key permissions** (Terminal):
+2. **(Optional) Install Ansible on the Mac** — only needed for the "run from host" workflow:
    ```bash
-   cd ~/Downloads/devops-stack    # or wherever you put it
+   brew install ansible
+   ```
+
+3. **Set the private-key permissions.** SSH refuses a world-readable key, so this step is required:
+   ```bash
+   cd ~/Downloads/devops-stack    # or wherever you unzipped it
    chmod 600 ssh_keys/ansible_key
    ```
 
-4. Continue at [Running the stack](#running-the-stack).
+> **Apple Silicon note:** the base image (`rockylinux/rockylinux:10`) is multi-arch and runs natively on M-series Macs. If you ever swap in an `amd64`-only image, force emulation by adding `platform: linux/amd64` under each service in `docker-compose.yml`. The provided images do **not** need this.
 
 ---
 
-## Setup on Linux
+## Step 1 — Bring up the containers
 
-1. Install Docker Engine + Compose plugin (Fedora/RHEL example):
-   ```bash
-   sudo dnf -y install docker docker-compose-plugin
-   sudo systemctl enable --now docker
-   sudo usermod -aG docker "$USER"   # then log out/in
-   ```
-   Debian/Ubuntu: follow <https://docs.docker.com/engine/install/> and install `docker-compose-plugin`.
-
-2. Set key permissions:
-   ```bash
-   cd devops-stack
-   chmod 600 ssh_keys/ansible_key
-   ```
-
-3. Continue below.
-
----
-
-## Running the stack
-
-From the `devops-stack/` directory (commands are identical on every OS once Docker is running):
+From the `devops-stack/` directory:
 
 ```bash
-# 1. Build images and start all four containers
+# Build images and start all four containers
 docker compose up -d --build
 
-# 2. Confirm they're running
+# Confirm they're running
 docker compose ps
 ```
 
-You should see `control`, `node1`, `node2`, `node3` all *Up*.
+You should see `control`, `node1`, `node2`, `node3` all *Up*. The node SSH ports are published to your Mac as `2221`/`2222`/`2223`, and the app ports as `8080`/`8081`/`8082`.
 
-### Run the Ansible playbooks
+---
 
-Exec into the control host and run the master playbook:
+## Step 2 — Run Ansible (two supported workflows)
+
+The project ships **two inventories** so you can run the exact same playbooks either way.
+
+| | From the **control node** | From your **Mac (host)** |
+|---|---|---|
+| Inventory | `inventory/from_control.yml` (the default) | `inventory/from_host.yml` |
+| How nodes are reached | docker DNS names `node1/2/3` on port 22 | `127.0.0.1` on ports `2221/2222/2223` |
+| Needs Ansible installed on the Mac? | No | Yes (`brew install ansible`) |
+
+### Option A — Run from the control node
 
 ```bash
-# Open a shell in the control container
+# Open a shell inside the control container
 docker compose exec control bash
 
-# (inside control) verify Ansible can reach every node
+# (inside control) from_control.yml is the default inventory, so no -i needed.
 ansible all -m ping
-
-# Run everything end-to-end
 ansible-playbook playbooks/site.yml
 ```
 
-`ansible all -m ping` should return a green `SUCCESS`/`pong` for node1, node2, and node3. Then `site.yml` runs the dnf update, drops the test files, and installs all three apps.
+### Option B — Run from your Mac
 
-> Prefer one service at a time? Run any of:
-> ```bash
-> ansible-playbook playbooks/common.yml
-> ansible-playbook playbooks/java-api.yml
-> ansible-playbook playbooks/python-api.yml
-> ansible-playbook playbooks/web.yml
-> ```
+```bash
+# From the devops-stack/ansible directory on your Mac
+cd ansible
 
-### Open the dashboard
+# Point at the host inventory (localhost + published SSH ports)
+ansible -i inventory/from_host.yml all -m ping
+ansible-playbook -i inventory/from_host.yml playbooks/site.yml
+```
 
-Once `site.yml` finishes, open your browser on the **host machine**:
+Either way, `ansible ... -m ping` should return a green `SUCCESS`/`pong` for all three nodes, and `site.yml` then runs the `dnf` update, drops the test files, and installs all three apps.
 
-| What            | URL                                |
-|-----------------|------------------------------------|
-| **Dashboard**   | <http://localhost:8080>            |
-| Java API direct | <http://localhost:8081/api/java/hello>   |
-| Python API direct| <http://localhost:8082/api/python/hello> |
+> **Run one service at a time** by swapping `site.yml` for `common.yml`, `java-api.yml`, `python-api.yml`, or `web.yml`. Remember to add `-i inventory/from_host.yml` when running from the Mac.
 
-Click **Call Both APIs** on the dashboard — both cards should fill with JSON returned from the respective servers.
+---
+
+## Step 3 — Open the dashboard
+
+Once the playbook finishes, open your browser on the Mac:
+
+| What             | URL                                       |
+|------------------|-------------------------------------------|
+| **Dashboard**    | <http://localhost:8080>                   |
+| Java API direct  | <http://localhost:8081/api/java/hello>    |
+| Python API direct| <http://localhost:8082/api/python/hello>  |
+
+Click **Call Both APIs** — both cards should fill with JSON returned from the respective servers.
 
 ---
 
@@ -219,11 +157,11 @@ Click **Call Both APIs** on the dashboard — both cards should fill with JSON r
 | node1     | Java    | 8080           | **8081**  | API reachable + browser-testable |
 | node2     | Python  | 5000           | **8082**  | API reachable + browser-testable |
 | node3     | nginx   | 80             | **8080**  | serves the dashboard             |
-| node1-3   | sshd    | 22             | 2221-2223 | optional direct SSH for debugging|
+| node1-3   | sshd    | 22             | 2221-2223 | direct SSH + host-based Ansible  |
 
-The browser loads the page from `node3` but calls the APIs at `localhost:8081`/`8082`, so the HTML template injects those **host-published** URLs (not the internal docker names). That's why the APIs send permissive CORS headers.
+The browser loads the page from `node3` but calls the APIs at `localhost:8081`/`8082`, so the HTML template injects those **host-published** URLs (not the internal docker names). That's why the APIs send permissive CORS headers, and why nginx is configured to listen on `0.0.0.0:80` so the published port actually reaches it.
 
-### Optional: SSH directly into a node for debugging
+### SSH directly into a node for debugging
 
 ```bash
 ssh -i ssh_keys/ansible_key -p 2221 ansible@localhost   # node1
@@ -249,7 +187,6 @@ docker compose exec node1 cat /opt/ansible-test/test-marker.txt
 If you want a fresh keypair:
 
 ```bash
-# Linux / macOS / WSL / Git Bash
 ssh-keygen -t ed25519 -f ssh_keys/ansible_key -N "" -C "ansible@control"
 chmod 600 ssh_keys/ansible_key
 docker compose up -d --build      # rebuild so nodes pick up the new public key
@@ -272,10 +209,11 @@ docker compose down --rmi all  # also remove the built images
 
 | Symptom | Fix |
 |--------|-----|
-| `ansible all -m ping` fails with permission denied | `chmod 600 ssh_keys/ansible_key`, then `docker compose restart control` |
-| Dashboard loads but API cards show "error" | Make sure `site.yml` finished, and that host ports 8081/8082 aren't blocked by a firewall |
-| Windows: container shell scripts fail oddly | CRLF line endings — run the `sed -i 's/\r$//' ...` command in the Windows section |
-| Apple Silicon: image fails to start | Add `platform: linux/amd64` under the service (only if you changed the base image) |
+| `ansible ... -m ping` fails with permission denied | `chmod 600 ssh_keys/ansible_key`; from the control node also try `docker compose restart control` |
+| Host-based ping fails to connect | Make sure the containers are up (`docker compose ps`) and you're using `-i inventory/from_host.yml` |
+| Dashboard loads but API cards show "error" | Make sure the playbook finished, and that host ports 8081/8082 aren't blocked |
+| Dashboard not reachable at `localhost:8080` | Re-run `web.yml`; nginx is set to listen on `0.0.0.0:80`. Check `docker compose logs node3` |
+| Apple Silicon: image fails to start | Only if you changed the base image — add `platform: linux/amd64` under the service |
 | Port already in use | Another process owns 8080/8081/8082 — edit the `ports:` in `docker-compose.yml` |
 | `dnf` step is slow on first run | It's updating the whole base image; subsequent runs are cached |
 
@@ -284,7 +222,8 @@ docker compose down --rmi all  # also remove the built images
 ## What each piece teaches
 
 - **Dockerfile.node** — building a RHEL-family node with `sshd` + key-based auth, the realistic target for Ansible.
-- **inventory/hosts.yml** — grouping hosts (`java_servers`, `python_servers`, `web_servers`) and setting connection vars.
+- **The two inventories** — the same playbooks run from inside the control node (docker DNS) or from your Mac (published SSH ports).
+- **group_vars/all.yml** — shared variables, with internal vs host-published ports kept separate.
 - **common.yml** — idempotent `dnf` updates and `copy` for file delivery.
-- **java-api.yml / python-api.yml** — installing runtimes, deploying code, and templating systemd units.
-- **web.yml + index.html.j2** — rendering config from variables so the frontend always points at the right API URLs.
+- **java-api.yml / python-api.yml** — installing runtimes, deploying code (Python into a venv), and templating systemd units.
+- **web.yml + index.html.j2 + nginx.conf** — rendering config from variables and binding nginx on all interfaces so the dashboard is reachable.

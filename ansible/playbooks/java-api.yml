@@ -10,9 +10,9 @@
   become: true
   tasks:
 
-    - name: Install Java (OpenJDK 17 headless)
+    - name: Install Java (OpenJDK 21 LTS, with compiler)
       ansible.builtin.dnf:
-        name: java-17-openjdk-devel
+        name: java-21-openjdk-devel
         state: present
 
     - name: Create app directory
@@ -41,17 +41,21 @@
         mode: "0644"
       register: java_unit
 
-    # NOTE: systemd is not PID 1 in a basic container. We start the app as a
-    # background process here so the demo works even without a full init.
-    # If you run these on real VMs with systemd, the service block below
-    # takes over instead.
-    - name: Start Java API (container-friendly background launch)
+    # NOTE: systemd is not PID 1 in a basic container, so we start the app
+    # directly. setsid detaches the JVM into its own session so it KEEPS
+    # RUNNING after this play's SSH connection closes. (Plain nohup/& can still
+    # be reaped when the session ends inside a container — setsid is the fix.)
+    # On real VMs with systemd, enable the included java-api.service instead.
+    - name: Start Java API (detached, container-friendly)
       ansible.builtin.shell: |
         pkill -f 'java -cp /opt/java-api' || true
-        JAVA_API_PORT={{ java_api_port }} nohup java -cp /opt/java-api JavaApi \
-          > /var/log/java-api.log 2>&1 &
+        sleep 1
+        JAVA_API_PORT={{ java_api_port }} setsid java -cp /opt/java-api JavaApi \
+          </dev/null >/var/log/java-api.log 2>&1
       args:
         executable: /bin/bash
+      async: 10
+      poll: 0
       changed_when: true
 
     - name: Wait for the Java API to answer

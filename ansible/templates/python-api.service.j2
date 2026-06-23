@@ -5,7 +5,7 @@ After=network.target
 [Service]
 Type=simple
 Environment=PYTHON_API_PORT={{ python_api_port }}
-ExecStart=/usr/bin/python3 /opt/python-api/app.py
+ExecStart=/opt/python-api/venv/bin/python /opt/python-api/app.py
 Restart=always
 RestartSec=3
 User=root

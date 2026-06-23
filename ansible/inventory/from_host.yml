@@ -1,0 +1,34 @@
+---
+# ===========================================================================
+# from_host.yml — use this inventory when running Ansible directly from your
+# HOST machine (not inside any container).
+#
+# Your host cannot resolve the docker service names (node1/node2/node3), so
+# instead we connect to localhost on the SSH ports published by
+# docker-compose.yml:
+#       node1 -> localhost:2221
+#       node2 -> localhost:2222
+#       node3 -> localhost:2223
+#
+#   ansible-playbook -i inventory/from_host.yml playbooks/site.yml
+#
+# Requirements on the host: ansible installed, plus the private key at
+# ssh_keys/ansible_key with chmod 600. See README "Option 1".
+# ===========================================================================
+all:
+  children:
+    java_servers:
+      hosts:
+        node1:
+          ansible_host: 127.0.0.1
+          ansible_port: 2221
+    python_servers:
+      hosts:
+        node2:
+          ansible_host: 127.0.0.1
+          ansible_port: 2222
+    web_servers:
+      hosts:
+        node3:
+          ansible_host: 127.0.0.1
+          ansible_port: 2223

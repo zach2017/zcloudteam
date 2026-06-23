@@ -1,7 +1,7 @@
-FROM rockylinux:9
+FROM rockylinux/rockylinux:10
 
 # ---------------------------------------------------------------------------
-# Rocky Linux 9 is a RHEL-compatible distribution and uses `dnf` as its
+# Rocky Linux 10 is a RHEL-compatible distribution and uses `dnf` as its
 # package manager. This image is the base for all three managed nodes that
 # Ansible will configure.
 # ---------------------------------------------------------------------------
@@ -12,7 +12,7 @@ FROM rockylinux:9
 #   - python3        : required by Ansible modules on the managed node
 #   - passwd         : utilities for user management
 RUN dnf -y update && \
-    dnf -y install openssh-server sudo python3 passwd procps-ng && \
+    dnf -y install openssh-server sudo python3 passwd procps-ng iproute && \
     dnf clean all
 
 # Create the host SSH keys the daemon needs to start.

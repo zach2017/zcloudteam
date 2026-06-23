@@ -1,19 +1,31 @@
-FROM rockylinux:9
+# Use the latest Rocky Linux 10 (RHEL 10-compatible). Rocky 10 ships Python
+# 3.12 by default, which satisfies ansible-core's "Python >= 3.12" requirement.
+FROM rockylinux/rockylinux:10
 
 # ---------------------------------------------------------------------------
 # Control host: this is where Ansible runs and from which the playbooks are
 # executed against the three managed nodes.
+#
+# We install the LATEST ansible-core from PyPI (pip) rather than from dnf, so
+# the version isn't capped by the distro repo. The community.general and
+# ansible.posix collections are then installed via ansible-galaxy.
 # ---------------------------------------------------------------------------
 
 RUN dnf -y update && \
-    dnf -y install ansible-core openssh-clients python3 python3-pip sshpass which && \
+    dnf -y install python3 python3-pip openssh-clients sshpass which && \
     dnf clean all
 
-# Install useful collections for the playbooks.
-RUN ansible-galaxy collection install ansible.posix community.general >/dev/null 2>&1 || true
+# Install the latest ansible-core + the community package collections.
+# (Pinned-but-current versions keep builds reproducible; bump as new releases land.)
+RUN pip3 install --no-cache-dir \
+        "ansible-core>=2.21,<2.22" && \
+    ansible-galaxy collection install community.general ansible.posix
+
+# Show what we ended up with (visible in build logs).
+RUN ansible --version
 
 # Working directory where the mounted ansible project will live.
-WORKDIR /ansible
+WORKDIR /project/ansible
 
 # Keep the container running so you can exec into it to run playbooks.
 CMD ["sleep", "infinity"]

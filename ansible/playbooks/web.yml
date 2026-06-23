@@ -14,30 +14,62 @@
         name: nginx
         state: present
 
+    - name: Deploy explicit nginx config (listens on 0.0.0.0:80)
+      ansible.builtin.copy:
+        src: files/nginx.conf
+        dest: /etc/nginx/nginx.conf
+        mode: "0644"
+
     - name: Render and deploy the dashboard
       ansible.builtin.template:
         src: templates/index.html.j2
         dest: /usr/share/nginx/html/index.html
         mode: "0644"
 
-    # Container-friendly launch: start nginx in the foreground-capable way
-    # without relying on systemd as PID 1.
-    - name: Start nginx
-      ansible.builtin.shell: |
-        nginx -t && (pkill nginx || true) && nginx
+    - name: Validate nginx configuration
+      ansible.builtin.command: nginx -t
+      changed_when: false
+
+    # Container-friendly launch. systemd is not PID 1 in a basic container, so
+    # we manage the nginx master process directly. `nginx -s quit` cleanly
+    # stops any running master; then we start a fresh one. setsid detaches it
+    # from the Ansible SSH session so it KEEPS RUNNING after the play finishes
+    # (this is the fix for "dashboard not reachable from host").
+    - name: Stop any existing nginx
+      ansible.builtin.command: nginx -s quit
+      register: nginx_quit
+      failed_when: false
+      changed_when: nginx_quit.rc == 0
+
+    - name: Wait for the old master to exit
+      ansible.builtin.wait_for:
+        path: /run/nginx.pid
+        state: absent
+        timeout: 10
+      failed_when: false
+
+    - name: Start nginx detached from the SSH session
+      ansible.builtin.shell: "setsid nginx </dev/null >/var/log/nginx/boot.log 2>&1"
       args:
         executable: /bin/bash
       changed_when: true
 
-    - name: Wait for nginx to serve the page
+    - name: Wait for nginx to serve the page (inside the container)
       ansible.builtin.uri:
-        url: "http://localhost:80/"
+        url: "http://127.0.0.1:80/"
         status_code: 200
       register: web_check
       retries: 10
       delay: 2
       until: web_check.status == 200
 
+    - name: Confirm nginx is listening on 0.0.0.0:80
+      ansible.builtin.shell: "ss -ltn | grep ':80 ' || true"
+      register: listen_check
+      changed_when: false
+
     - name: Report web status
       ansible.builtin.debug:
-        msg: "Frontend is being served on port 80 (host: {{ public_host }}:8080)"
+        msg:
+          - "Frontend served on container port 80, listener: {{ listen_check.stdout | trim }}"
+          - "Open it on your host at http://{{ public_host }}:8080"

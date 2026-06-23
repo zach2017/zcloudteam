@@ -10,25 +10,30 @@
   become: true
   tasks:
 
-    - name: Install Python and pip
+    - name: Install Python, pip and venv support
       ansible.builtin.dnf:
         name:
           - python3
           - python3-pip
         state: present
 
-    - name: Install Flask and Flask-CORS
-      ansible.builtin.pip:
-        name:
-          - flask
-          - flask-cors
-        executable: pip3
-
     - name: Create app directory
       ansible.builtin.file:
         path: /opt/python-api
         state: directory
         mode: "0755"
+
+    # Modern RHEL/Rocky enforce PEP 668 ("externally-managed-environment"),
+    # which blocks pip from installing into the system Python. A virtualenv is
+    # the correct fix and mirrors real-world deployments. The pip module's
+    # `virtualenv` option creates the venv automatically if it doesn't exist.
+    - name: Install Flask and Flask-CORS into a virtualenv
+      ansible.builtin.pip:
+        name:
+          - flask
+          - flask-cors
+        virtualenv: /opt/python-api/venv
+        virtualenv_command: python3 -m venv
 
     - name: Copy Flask app
       ansible.builtin.copy:
@@ -42,14 +47,18 @@
         dest: /etc/systemd/system/python-api.service
         mode: "0644"
 
-    # Container-friendly background launch (see note in java-api.yml).
-    - name: Start Python API
+    # Detached launch (see note in java-api.yml). setsid keeps the Flask
+    # process alive after the Ansible SSH session closes.
+    - name: Start Python API (detached, container-friendly)
       ansible.builtin.shell: |
         pkill -f '/opt/python-api/app.py' || true
-        PYTHON_API_PORT={{ python_api_port }} nohup python3 /opt/python-api/app.py \
-          > /var/log/python-api.log 2>&1 &
+        sleep 1
+        PYTHON_API_PORT={{ python_api_port }} setsid /opt/python-api/venv/bin/python /opt/python-api/app.py \
+          </dev/null >/var/log/python-api.log 2>&1
       args:
         executable: /bin/bash
+      async: 10
+      poll: 0
       changed_when: true
 
     - name: Wait for the Python API to answer

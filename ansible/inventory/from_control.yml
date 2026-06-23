@@ -1,0 +1,30 @@
+---
+# ===========================================================================
+# from_control.yml — use this inventory when running Ansible from INSIDE the
+# control container (docker compose exec control ...).
+#
+# From inside the docker network, the nodes are reachable by their service
+# names (node1/node2/node3) on the standard SSH port 22.
+#
+#   ansible-playbook -i inventory/from_control.yml playbooks/site.yml
+#
+# (This is also the default inventory set in ansible.cfg, so from the control
+#  container you can omit -i entirely.)
+# ===========================================================================
+all:
+  children:
+    java_servers:
+      hosts:
+        node1:
+          ansible_host: node1
+          ansible_port: 22
+    python_servers:
+      hosts:
+        node2:
+          ansible_host: node2
+          ansible_port: 22
+    web_servers:
+      hosts:
+        node3:
+          ansible_host: node3
+          ansible_port: 22

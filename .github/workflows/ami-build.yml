@@ -1,0 +1,134 @@
+name: AMI Build - AL2023
+
+# ---------------------------------------------------------------------------
+# Triggers:
+#   - schedule: weekly automated rebuild to pick up the latest AL2023 base
+#   - workflow_dispatch: manual run with an optional reason
+# ---------------------------------------------------------------------------
+on:
+  schedule:
+    - cron: '0 6 * * 1' # Every Monday 06:00 UTC
+  workflow_dispatch:
+    inputs:
+      reason:
+        description: 'Reason for manual build'
+        required: false
+        default: 'Manual AMI refresh'
+
+# Least-privilege token scopes the jobs need.
+permissions:
+  contents: write       # commit updated AMI id + open branches
+  issues: write         # create / update the tracking issue
+  pull-requests: write  # open and merge the PR
+  id-token: write       # OIDC federation to AWS (no static keys)
+
+env:
+  AWS_REGION: us-east-1
+  PACKER_VERSION: '1.11.2'
+  BASE_BRANCH: main
+  AMI_NAME_PREFIX: custom-al2023
+  AMI_CONFIG_FILE: ami-config/ami.json
+
+jobs:
+  # -------------------------------------------------------------------------
+  # 1. Open a tracking issue for this build run.
+  # -------------------------------------------------------------------------
+  create-issue:
+    runs-on: ubuntu-latest
+    outputs:
+      issue_number: ${{ steps.issue.outputs.issue_number }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Create tracking issue
+        id: issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          TRIGGER_REASON: ${{ github.event.inputs.reason || 'Scheduled weekly build' }}
+        run: ./scripts/create-issue.sh
+
+  # -------------------------------------------------------------------------
+  # 2. Build the AMI with Packer, patch the custom base, run tests.
+  # -------------------------------------------------------------------------
+  build-and-test:
+    needs: create-issue
+    runs-on: ubuntu-latest
+    outputs:
+      ami_id: ${{ steps.build.outputs.ami_id }}
+      source_ami: ${{ steps.build.outputs.source_ami }}
+      build_status: ${{ steps.build.outputs.build_status }}
+      test_status: ${{ steps.test.outputs.test_status }}
+    env:
+      ISSUE_NUMBER: ${{ needs.create-issue.outputs.issue_number }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_OIDC_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Setup Packer
+        uses: hashicorp/setup-packer@main
+        with:
+          version: ${{ env.PACKER_VERSION }}
+
+      - name: Mark build as in-progress
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          PHASE: building
+        run: ./scripts/update-issue.sh
+
+      - name: Build AMI
+        id: build
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: ./scripts/build-ami.sh
+
+      - name: Run tests against new AMI
+        id: test
+        if: steps.build.outputs.build_status == 'success'
+        env:
+          AMI_ID: ${{ steps.build.outputs.ami_id }}
+        run: ./scripts/run-tests.sh
+
+      - name: Update issue with results
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          PHASE: results
+          AMI_ID: ${{ steps.build.outputs.ami_id }}
+          SOURCE_AMI: ${{ steps.build.outputs.source_ami }}
+          BUILD_STATUS: ${{ steps.build.outputs.build_status }}
+          TEST_STATUS: ${{ steps.test.outputs.test_status }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: ./scripts/update-issue.sh
+
+  # -------------------------------------------------------------------------
+  # 3. Open a PR with the updated AMI id/tags/docs and auto-merge on success.
+  # -------------------------------------------------------------------------
+  create-pr:
+    needs: [create-issue, build-and-test]
+    if: needs.build-and-test.outputs.test_status == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Create / merge PR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          BASE_BRANCH: ${{ env.BASE_BRANCH }}
+          AMI_ID: ${{ needs.build-and-test.outputs.ami_id }}
+          SOURCE_AMI: ${{ needs.build-and-test.outputs.source_ami }}
+          ISSUE_NUMBER: ${{ needs.create-issue.outputs.issue_number }}
+          AMI_CONFIG_FILE: ${{ env.AMI_CONFIG_FILE }}
+        run: ./scripts/create-pr.sh
